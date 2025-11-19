@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Audio Tube</title>
+<style>
+body { margin:0; font-family: Arial; background:linear-gradient(to right,#9333ea,#d946ef); color:white; display:flex; flex-direction:column; min-height:100vh; align-items:center; }
+.header { width:100%; display:flex; justify-content:center; align-items:center; padding:16px; }
+.title { margin:20px 0; font-size:28px; font-weight:bold; text-align:center; }
+.form-wrapper { width:100%; max-width:600px; }
+.input-box { display:flex; background:white; border-radius:8px; overflow:hidden; box-shadow:0 4px 10px rgba(0,0,0,0.2); }
+.input-box input { flex:1; padding:14px; border:none; outline:none; font-size:16px; color:#333; }
+.btn { border:none; cursor:pointer; font-size:16px; padding:0 20px; display:flex; align-items:center; justify-content:center; }
+.paste-btn { background:#f3f3f3; color:#333; }
+.download-btn { background:#6d28d9; color:white; font-weight:bold; }
+.download-btn:disabled { background:#999; cursor:not-allowed; }
+.loader { display:none; border:3px solid #f3f3f3; border-top:3px solid #fff; border-radius:50%; width:16px; height:16px; animation:spin 1s linear infinite; margin-left:8px; }
+@keyframes spin { 0% { transform:rotate(0deg); } 100% { transform:rotate(360deg); } }
+#status { text-align:center; margin-top:20px; font-size:16px; font-weight:bold; display:none; }
+.progress-bar { width:100%; max-width:600px; height:20px; background:#eee; border-radius:10px; overflow:hidden; margin:20px 0; display:none; }
+.progress-bar-inner { height:100%; width:0%; background:#6d28d9; }
+.footer { margin-top:auto; padding:20px; font-size:14px; opacity:0.7; text-align:center; }
+</style>
+</head>
+<body>
+
+<div class="header"><h1>Audio Tube</h1></div>
+<h2 class="title">Download Your Favorite Songs</h2>
+
+<div class="form-wrapper">
+<form id="downloadForm" method="POST">
+<div class="input-box">
+<input type="text" name="ytLink" id="ytLink" placeholder="Paste YouTube link here">
+<button type="button" class="btn paste-btn" onclick="pasteLink()">📋 Paste</button>
+<button type="submit" class="btn download-btn">
+<span id="btn-text">Download</span>
+<div id="loader" class="loader"></div>
+</button>
+</div>
+</form>
+</div>
+
+<div id="status"></div>
+<div class="progress-bar"><div class="progress-bar-inner"></div></div>
+<div class="footer">© 2025 Audio Tube. All rights reserved.</div>
+
+<script>
+async function pasteLink() {
+  try {
+    document.getElementById('ytLink').value = await navigator.clipboard.readText();
+  } catch (err) {
+    alert('Clipboard denied');
+  }
+}
+
+const form = document.getElementById('downloadForm');
+const btnText = document.getElementById('btn-text');
+const loader = document.getElementById('loader');
+const status = document.getElementById('status');
+const progressBar = document.querySelector('.progress-bar');
+const progressInner = document.querySelector('.progress-bar-inner');
+
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const link = document.getElementById('ytLink').value;
+  if (!link) return alert('Enter a YouTube link');
+
+  // --- UI Update: Starting the process ---
+  btnText.style.display = 'none';
+  loader.style.display = 'inline-block';
+  status.style.display = 'block';
+  progressBar.style.display = 'block';
+  progressInner.style.width = '0%';
+  status.textContent = '⏳ Starting download...';
+  form.querySelector('button.download-btn').disabled = true;
+
+  const formData = new FormData(form);
+  let session_id = null;
+  let pollInterval = null;
+
+  try {
+    // --- Step 1: Start the download process on the server ---
+    const startResp = await fetch('/download', { method: 'POST', body: formData });
+    const startData = await startResp.json();
+    if (startData.error) {
+      throw new Error(startData.error);
+    }
+    session_id = startData.session_id;
+
+    // --- Step 2: Poll for progress using the session_id ---
+    pollInterval = setInterval(async () => {
+      const progressResp = await fetch(`/progress/${session_id}`);
+      const progressData = await progressResp.json();
+      
+      progressInner.style.width = progressData.progress;
+
+      if (progressData.status === 'downloading') {
+        status.textContent = `⏳ Downloading... ${progressData.progress}`;
+      } else if (progressData.status === 'finished') {
+        status.textContent = `✅ Download ready`;
+        clearInterval(pollInterval);
+        
+        // --- Step 3: Trigger the final file download ---
+        const downloadUrl = `/get-file/${session_id}`;
+        const a = document.createElement('a');
+        a.href = downloadUrl;
+        a.download = progressData.download_name || 'audio.mp3';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+
+        // Final UI cleanup
+        resetUI();
+      } else if (progressData.status === 'error') {
+        clearInterval(pollInterval);
+        alert(`Download failed: ${progressData.error_message}`);
+        resetUI();
+      }
+    }, 500);
+
+  } catch (err) {
+    if (pollInterval) clearInterval(pollInterval);
+    alert('Download failed: ' + err.message);
+    resetUI();
+  }
+});
+
+function resetUI() {
+  btnText.style.display = 'inline';
+  loader.style.display = 'none';
+  form.querySelector('button.download-btn').disabled = false;
+  progressBar.style.display = 'none';
+  progressInner.style.width = '0%';
+  status.style.display = 'none';
+}
+</script>
+
+</body>
+</html>
